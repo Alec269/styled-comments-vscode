@@ -122,3 +122,4 @@ You can help by,
 - Suggesting possible fixes for known [issues](https://github.com/Alec269/styled-comments-vscode/issues)
 
 😢 I'm sorry if there are issues that haven't been fixed, yet. I'm just a student and I'm not good at `Typescript`.
+And no I don't accept PRs.

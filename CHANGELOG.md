@@ -114,3 +114,34 @@ All notable changes to this project will be documented in this file.
 
 - `*` specifically requires that you write like: `// *`, and not like this: `//*`
   - *Temporary fix* : add a space between `//` and `*` symbol.
+
+## [2.9.0] - 24-12-2026
+
+### Added
+
+- Block comment support for Lua (`--[[ ]]`), PowerShell (`<# #>`), Odin and JSON with Comments (`/* */`)
+- Multiline strings are recognised (e.g. Python docstrings, JavaScript template literals), so their contents are not treated as comments
+
+### Changed
+
+- Rewrote comment detection to track strings and block comments
+- All visible editors are now highlighted, not only the active one
+- Doxygen & JSDoc tags such as `@param` are no longer coloured in line comments
+- Highlights now follow changes to the editor font weight without a reload
+
+### Fixed
+
+- `//*` now works the same as `// *`
+- Comment symbols inside strings (such as URLs) are no longer highlighted
+- `/*` inside a string or line comment no longer starts a block comment
+- One-line block comments no longer colour the code around them
+- URLs inside block comments no longer break highlighting
+- `*italic*` now works correctly in `*` comments
+- Overlapping Markdown delimiters no longer produce wrong colours
+- Cobalt `///` and `///%` comment prefixes are now recognised
+- Old colours are cleared after disabling the extension or changing a file's language
+- Decorations and timers are now cleaned up when the extension is deactivated
+
+### Existing issues
+
+- Nested template literals and shell heredocs can confuse comment detection

@@ -2,7 +2,7 @@
    "name": "styled-comments",
    "displayName": "Styled Comments",
    "description": "Highlight comments in different colors within various languages with special symbols - `, ~, !, @, #, $, %, ^, &, *, ?, TODO: ",
-   "version": "2.8.0",
+   "version": "2.9.0",
    "publisher": "Alec269",
    "author": {
       "name": "Nomayer Alam",
@@ -38,7 +38,7 @@
       "Themes"
    ],
    "engines": {
-      "vscode": "^1.74.0"
+      "vscode": "^1.100.0"
    },
    "activationEvents": [
       "onStartupFinished"
@@ -78,8 +78,8 @@
       "watch": "tsc -watch -p ./"
    },
    "devDependencies": {
-      "@types/node": "^16.18.126",
-      "@types/vscode": "^1.74.0",
-      "typescript": "^4.9.4"
+      "@types/node": "^22.00.0",
+      "@types/vscode": "^1.100.0",
+      "typescript": "^7.0.0"
    }
 }

@@ -1,466 +1,276 @@
 // src/extension.ts
 import * as vscode from 'vscode';
 
+/* ---------- STYLES ---------- */
+
 interface CommentStyle {
    symbol: string;
    color: string;
-   isBold?: boolean;
-   isLineOnly?: boolean;
 }
-
-interface CommentSyntax {
-   line?: string[];
-   block?: {
-      start: string;
-      end: string
-   } [];
-}
-
-// ---------- STATE ---------- //
-interface ExtensionState {
-   decorationTypes: Map<string, vscode.TextEditorDecorationType>;
-   isEnabled: boolean;
-   markdownHighlightsEnabled: boolean;
-   updateTimer: NodeJS.Timeout | undefined;
-}
-
-// ---------- MD Pattern ---------- //
-interface MarkdownPattern {
-   key: string;
-   regex: RegExp;
-   color: string;
-   fontStyle?: string;
-   fontWeight?: string;
-}
-
-// ---------- *Comment Decorator styles* ---------- //
 
 const commentStyles: CommentStyle[] = [
-   { symbol: '?', color: '#449edaff' },
-   { symbol: '*', color: '#34c06eff' },
-   { symbol: '!', color: '#ce5d50ff' },
-   { symbol: '@', color: '#ccad31ff' },
-   { symbol: 'TODO:', color: '#e2ca6b', isBold: true },
+   { symbol: '?', color: '#449eda' },
+   { symbol: '*', color: '#34c06e' },
+   { symbol: '!', color: '#ce5d50' },
+   { symbol: '@', color: '#ccad31' },
    { symbol: '$', color: '#b375cc' },
    { symbol: '&', color: '#b16127' },
-   { symbol: '#', color: '#e67f59ff' },
-   { symbol: '%', color: '#a9d676ff' },
-   { symbol: '~', color: '#db89c7ff' },
+   { symbol: '#', color: '#e67f59' },
+   { symbol: '%', color: '#a9d676' },
+   { symbol: '~', color: '#db89c7' },
    { symbol: '`', color: '#5f66cc' },
    { symbol: '^', color: '#41b48e' }
 ];
 
-// ---------- *MarkDown Delimiter* Patterns ---------- //
-
-
-const markdownPatterns: MarkdownPattern[] = [
-   {
-      key: 'md_bold',
-      regex: /\*\*(.+?)\*\*/g,
-      color: '#d19a66',
-      fontWeight: 'bold'
-   },
-   {
-      key: 'md_italic',
-      regex: /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g,
-      color: '#bc78bb',
-      fontStyle: 'italic'
-   },
-   {
-      key: 'md_code',
-      regex: /`([^`]+)`/g,
-      color: '#94c379'
-   }
-];
-
-/* ---------- Doxygen Tags To Ignore ---------- */
-
-const doxygenTags = [
-   '@param', '@return', '@returns', '@brief', '@file', '@author', '@date',
-   '@version', '@class', '@struct', '@enum', '@var', '@def', '@typedef',
-   '@see', '@note', '@warning', '@deprecated', '@throw', '@throws',
-   '@exception', '@pre', '@post', '@invariant', '@code', '@endcode',
-   '@example', '@since', '@todo', '@bug', '@test', '@namespace',
-   '\\param', '\\return', '\\returns', '\\brief', '\\file', '\\author'
-];
-
-/* ---------- Lang specific Comment Syntax ---------- */
-
-const commentSyntaxByLanguage: Record<string, CommentSyntax> = {
-   javascript: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   typescript: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   javascriptreact: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   typescriptreact: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   dart: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   csharp: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   java: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   go: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   groovy: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   //
-   c: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   cpp: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   asm: { line: [';'] },
-   nasm: { line: [';'] },
-   llvm: { line: [';'] },
-   gas: { line: ['#', ';'] },
-   rust: { line: ['//'], block: [{ start: '/*', end: '*/' }] },
-   zig: { line: ['//'] },
-   odin: { line: ['//'] },
-   //
-   powershell: { line: ['#'] },
-   shellscript: { line: ['#'] },
-   //
-   python: { line: ['#'] },
-   cmake: { line: ['#'] },
-   lua: { line: ['--'] },
-   jsonc: { line: ['//'] },
-   //
-   sql: { line: ['--'] },
-   html: { block: [{ start: '<!--', end: '-->' }] },
-   php: {
-      line: ["//"], block: [
-         { start: '/*', end: '*/' },
-         { start: '<!--', end: '-->' }
-      ]
-   },
-   css: { block: [{ start: '/*', end: '*/' }] },
-   plaintext: { line: ['#;'] },
+const extraStyles: Record<string, vscode.DecorationRenderOptions> = {
+   todo: { color: '#e2ca6b', fontWeight: 'bold' },
+   md_bold: { color: '#d19a66', fontWeight: 'bold' },
+   md_italic: { color: '#bc78bb', fontStyle: 'italic' },
+   md_code: { color: '#94c379' }
 };
-// Markdown intentionally excluded 
 
+/* One regex for every inline token, so two matches can never overlap. */
+const inlineWithMarkdown = /(`[^`]+`)|(\*\*(?!\s).+?(?<!\s)\*\*)|(\*(?![\s*])(?:[^*]*?[^\s*])?\*(?!\*))|(\bTODO:)/gi;
+const inlineTodoOnly = /\bTODO:/gi;
 
+const doxygenTag = /^[@\\](param|returns?|brief|file|author|date|version|class|struct|enum|var|def|typedef|see|note|warning|deprecated|throws?|exception|pre|post|invariant|code|endcode|example|since|todo|bug|test|namespace)\b/;
 
+/* ---------- LANGUAGE SYNTAX ---------- */
+
+interface LanguageSyntax {
+   line?: string[];
+   block?: [start: string, end: string][];
+   quotes?: string;          // strings that end at the end of the line
+   multiline?: string[];     // strings that can span lines
+   charLiterals?: boolean;   // ' is a char literal or lifetime, not a string
+   regexLiterals?: boolean;
+   spaceBeforeLine?: boolean; // shell: $# and ${#x} are not comments
+}
+
+const cBlock: [string, string][] = [['/*', '*/']];
+const js: LanguageSyntax = { line: ['//'], block: cBlock, quotes: `"'`, multiline: ['`'], regexLiterals: true };
+const cLike: LanguageSyntax = { line: ['//'], block: cBlock, quotes: '"', charLiterals: true };
+const asm: LanguageSyntax = { line: [';'], quotes: `"'` };
+const hash: LanguageSyntax = { line: ['#'], quotes: `"'` };
+
+const languages: Record<string, LanguageSyntax> = {
+   javascript: js, typescript: js, javascriptreact: js, typescriptreact: js,
+   c: cLike, cpp: cLike, csharp: cLike, java: cLike, rust: cLike, odin: cLike,
+   zig: { ...cLike, block: undefined },
+   cobalt: { ...cLike, line: ['///%', '///', '//'] },
+   go: { ...cLike, multiline: ['`'] },
+   dart: { line: ['//'], block: cBlock, quotes: `"'`, multiline: ['"""', "'''"] },
+   groovy: { line: ['//'], block: cBlock, quotes: `"'`, multiline: ['"""', "'''"] },
+   php: { line: ['//'], block: [...cBlock, ['<!--', '-->']], quotes: `"'` },
+   python: { ...hash, multiline: ['"""', "'''"] },
+   shellscript: { ...hash, spaceBeforeLine: true },
+   powershell: { ...hash, block: [['<#', '#>']] },
+   cmake: { line: ['#'], quotes: '"' },
+   lua: { line: ['--'], block: [['--[[', ']]']], quotes: `"'` },
+   sql: { line: ['--'], block: cBlock, quotes: `"'` },
+   asm, nasm: asm,
+   llvm: { line: [';'], quotes: '"' },
+   gas: { line: ['#', ';'], quotes: '"' },
+   jsonc: { line: ['//'], block: cBlock, quotes: '"' },
+   html: { block: [['<!--', '-->']] },
+   css: { block: cBlock, quotes: `"'` },
+   plaintext: { line: ['# -'] }
+};
+
+/* ---------- SCANNER (no vscode calls, so it is easy to test) ---------- */
+
+/** The inside of one comment on one line: columns [start, end). */
+export interface Segment {
+   line: number;
+   start: number;
+   end: number;
+   longToken?: boolean; // e.g. /// in Cobalt
+}
+
+/** Returns the column just past the closing delimiter, or -1. */
+function findClose(text: string, delim: string, from: number): number {
+   for (let i = from; i < text.length; i++) {
+      if (text[i] === '\\') { i++; continue; }
+      if (text.startsWith(delim, i)) { return i + delim.length; }
+   }
+   return -1;
+}
+
+export function scanComments(lines: string[], syntax: LanguageSyntax): Segment[] {
+   const segments: Segment[] = [];
+   let block: { end: string; doc: boolean } | undefined;
+   let openString: string | undefined;
+
+   lines.forEach((text, line) => {
+      let i = 0;
+      while (i < text.length) {
+         if (block) {
+            const close = text.indexOf(block.end, i);
+            const end = close === -1 ? text.length : close;
+            if (!block.doc && end > i) { segments.push({ line, start: i, end }); }
+            if (close === -1) { return; }
+            i = close + block.end.length;
+            block = undefined;
+            continue;
+         }
+
+         if (openString) {
+            const close = findClose(text, openString, i);
+            if (close === -1) { return; }
+            i = close;
+            openString = undefined;
+            continue;
+         }
+
+         // Block openers first: Lua's --[[ also starts with the line token --
+         const opener = syntax.block?.find(([start]) => text.startsWith(start, i));
+         if (opener) {
+            const [start, end] = opener;
+            i += start.length;
+            // /** and /*! are Doxygen blocks, but /**/ is just empty
+            const doc = start === '/*' && (text[i] === '*' || text[i] === '!') && text[i + 1] !== '/';
+            block = { end, doc };
+            continue;
+         }
+
+         const token = syntax.line?.find(t => text.startsWith(t, i));
+         if (token && (!syntax.spaceBeforeLine || i === 0 || /[\s;]/.test(text[i - 1]))) {
+            segments.push({ line, start: i + token.length, end: text.length, longToken: token.length > 2 });
+            return;
+         }
+
+         const multi = syntax.multiline?.find(d => text.startsWith(d, i));
+         if (multi) {
+            openString = multi;
+            i += multi.length;
+            continue;
+         }
+
+         const ch = text[i];
+         if (syntax.quotes?.includes(ch)) {
+            const close = findClose(text, ch, i + 1);
+            i = close === -1 ? text.length : close;
+            continue;
+         }
+
+         if (syntax.charLiterals && ch === "'") {
+            const literal = /^'(\\[^']+|[^'\\])'/.exec(text.slice(i));
+            i += literal ? literal[0].length : 1;
+            continue;
+         }
+
+         // A / after an operator starts a regex, e.g. /['"]/
+         if (syntax.regexLiterals && ch === '/' && /(^|[=(:,;[!&|?{}]|\breturn)\s*$/.test(text.slice(0, i))) {
+            const regex = /^\/(\\.|\[(\\.|[^\]\\])*\]|[^/\\[])+\//.exec(text.slice(i));
+            if (regex) { i += regex[0].length; continue; }
+         }
+
+         i++;
+      }
+   });
+
+   return segments;
+}
+
+export interface Highlight {
+   key: string;
+   line: number;
+   start: number;
+   end: number;
+}
+
+export function highlight(lines: string[], segment: Segment, markdown: boolean): Highlight[] {
+   const { line, start, end } = segment;
+   const body = lines[line].slice(start, end);
+   const trimmed = body.trimStart();
+   const result: Highlight[] = [];
+   const add = (key: string, from: number, to: number) => {
+      if (to > from) { result.push({ key, line, start: start + from, end: start + to }); }
+   };
+
+   const style = doxygenTag.test(trimmed) ? undefined : commentStyles.find(s => trimmed.startsWith(s.symbol));
+   const useMarkdown = markdown && (segment.longToken || /^[^a-zA-Z0-9\s]/.test(trimmed));
+
+   let cursor = 0;
+   for (const match of body.matchAll(useMarkdown ? inlineWithMarkdown : inlineTodoOnly)) {
+      const from = match.index;
+      const to = from + match[0].length;
+      if (style) { add(style.symbol, cursor, from); }
+      cursor = to;
+
+      if (!useMarkdown || match[4]) { add('todo', from, to); }
+      else if (match[1]) { add('md_code', from, to); }
+      else if (match[2]) { add('md_bold', from + 2, to - 2); }
+      else { add('md_italic', from + 1, to - 1); }
+   }
+   if (style) { add(style.symbol, cursor, body.length); }
+
+   return result;
+}
 
 /* ---------- ACTIVATE ---------- */
 
-/// Basically the `main()` function of a *vscode extension*
-
 export function activate(context: vscode.ExtensionContext) {
+   const decorations = new Map<string, vscode.TextEditorDecorationType>();
+   const create = (key: string, options: vscode.DecorationRenderOptions) => {
+      const type = vscode.window.createTextEditorDecorationType(options);
+      decorations.set(key, type);
+      context.subscriptions.push(type); // disposed with the extension
+   };
+   // No fontWeight here, so normal text keeps the user's editor.fontWeight
+   commentStyles.forEach(s => create(s.symbol, { color: s.color }));
+   Object.entries(extraStyles).forEach(([key, options]) => create(key, options));
 
-   const eState: ExtensionState = {
-      decorationTypes: new Map(),
-      isEnabled: true,
-      markdownHighlightsEnabled: true,
-      updateTimer: undefined
+   const setting = (key: string) =>
+      vscode.workspace.getConfiguration().get<boolean>(`styledComments.${key}`, true);
+
+   function decorate(editor: vscode.TextEditor) {
+      const ranges = new Map<string, vscode.Range[]>();
+      const { document } = editor;
+      const syntax = languages[document.languageId];
+
+      if (syntax && setting('enabled')) {
+         const markdown = setting('markdownHighlights');
+         const lines = Array.from({ length: document.lineCount }, (_, i) => document.lineAt(i).text);
+         for (const segment of scanComments(lines, syntax)) {
+            for (const h of highlight(lines, segment, markdown)) {
+               const list = ranges.get(h.key) ?? [];
+               list.push(new vscode.Range(new vscode.Position(h.line, h.start), new vscode.Position(h.line, h.end)));
+               ranges.set(h.key, list);
+            }
+         }
+      }
+
+      // Always set every type, so stale colors are cleared (disable, language change)
+      decorations.forEach((type, key) => editor.setDecorations(type, ranges.get(key) ?? []));
+   }
+
+   let timer: NodeJS.Timeout | undefined;
+   const update = () => vscode.window.visibleTextEditors.forEach(decorate);
+   const scheduleUpdate = () => {
+      clearTimeout(timer);
+      timer = setTimeout(update, 150);
    };
 
-   initializeDecorationTypes(eState);
-   // get feature activation statuses
-   eState.isEnabled = vscode.workspace.getConfiguration().get('styledComments.enabled', true);
-   eState.markdownHighlightsEnabled = vscode.workspace.getConfiguration().get('styledComments.markdownHighlights', true);
-
+   const setEnabled = (value: boolean) =>
+      vscode.workspace.getConfiguration().update('styledComments.enabled', value, vscode.ConfigurationTarget.Global);
 
    context.subscriptions.push(
-      vscode.commands.registerCommand('styledComments.enable', () => {
-         eState.isEnabled = true;
-         vscode.workspace.getConfiguration().update('styledComments.enabled', true, true);
-         updateDecorations(eState);
-      }),
-
-      vscode.commands.registerCommand('styledComments.disable', () => {
-         eState.isEnabled = false;
-         vscode.workspace.getConfiguration().update('styledComments.enabled', false, true);
-         clearDecorations(eState);
-      }),
-
+      { dispose: () => clearTimeout(timer) },
+      vscode.commands.registerCommand('styledComments.enable', () => setEnabled(true)),
+      vscode.commands.registerCommand('styledComments.disable', () => setEnabled(false)),
       vscode.workspace.onDidChangeConfiguration(e => {
-         if (e.affectsConfiguration('styledComments.enabled')) {
-            eState.isEnabled = vscode.workspace.getConfiguration().get('styledComments.enabled', true);
-            eState.isEnabled ? updateDecorations(eState) : clearDecorations(eState);
-         }
-         if (e.affectsConfiguration('styledComments.markdownHighlights')) {
-            eState.markdownHighlightsEnabled = vscode.workspace.getConfiguration().get('styledComments.markdownHighlights', true);
-            updateDecorations(eState);
-         }
+         if (e.affectsConfiguration('styledComments')) { update(); }
       }),
-
       vscode.workspace.onDidChangeTextDocument(e => {
-         if (eState.isEnabled && e.document === vscode.window.activeTextEditor?.document) {
-            scheduleUpdate(eState);
-         }
+         if (vscode.window.visibleTextEditors.some(ed => ed.document === e.document)) { scheduleUpdate(); }
       }),
-
-      vscode.window.onDidChangeActiveTextEditor(() => {
-         if (eState.isEnabled) {
-            scheduleUpdate(eState);
-         }
-      })
+      vscode.workspace.onDidOpenTextDocument(scheduleUpdate), // also fires on language change
+      vscode.window.onDidChangeVisibleTextEditors(scheduleUpdate),
+      vscode.window.onDidChangeActiveTextEditor(scheduleUpdate)
    );
 
-   scheduleUpdate(eState);
-}
-
-/* ---------- DECORATIONS ---------- */
-
-function initializeDecorationTypes(eState: ExtensionState) {
-   eState.decorationTypes.forEach((val, key) => val.dispose()); // removing decoration styles on screen
-   eState.decorationTypes.clear();
-
-   // get the user's fontWeight, else assume 400
-   const fontWeight = vscode.workspace.getConfiguration('editor').get('fontWeight', '400');
-
-
-
-
-   // define comment decoration types
-   for (const style of commentStyles) {
-      eState.decorationTypes.set(
-         style.symbol,
-         vscode.window.createTextEditorDecorationType({
-            color: style.color,
-            fontWeight: style.isBold ? 'bold' : fontWeight.toString(),
-            fontStyle: 'normal',
-         })
-      );
-   }
-
-   // Define Markdown-like inline decoration types 
-   for (const pattern of markdownPatterns) {
-      eState.decorationTypes.set(
-         pattern.key,
-         vscode.window.createTextEditorDecorationType({
-            color: pattern.color,
-            fontWeight: pattern.fontWeight ?? 'normal',
-            fontStyle: pattern.fontStyle ?? 'normal'
-         })
-      );
-   }
-} //^ initializeDecorationTypes()
-
-
-function scheduleUpdate(eState: ExtensionState) {
-   // here we clear any existing schedules
-   clearTimeout(eState.updateTimer);
-   /// ad new one with a delay. [*debouncing*]
-   eState.updateTimer = setTimeout(() => updateDecorations(eState), 150);
-}
-
-// 
-function isDoxygenComment(commentText: string): boolean {
-   const trimmed = commentText.trim();
-   const startsWith = (tag: string) => trimmed.startsWith(tag);
-   ///`some()` = returns true if one item satisfies condition
-   return doxygenTags.some(startsWith);;
-}
-
-/* 
-   Returns true if the comment text (after the comment token) starts with
-   one of the styled-comment symbols, meaning markdown patterns are allowed. 
-*/
-function hasStyledSymbol(commentText: string): boolean {
-   const trimmedTxt = commentText.trimStart();
-   const startsWithSymbol = /^[^a-zA-Z0-9\s]/.test(trimmedTxt);
-   return (trimmedTxt.length > 0 && startsWithSymbol);
-}
-
-function updateDecorations(eState: ExtensionState) {
-   const editor = vscode.window.activeTextEditor;
-
-   if (!editor || !eState.isEnabled) {
-      return;
-   }
-   const document = editor.document;
-
-   /* Ignore Markdown entirely */
-   if (document.languageId === 'markdown') {
-      return;
-   }
-
-   const syntax = commentSyntaxByLanguage[document.languageId];
-   if (!syntax) {
-      return;
-   }
-
-   eState.decorationTypes.forEach(d => editor.setDecorations(d, []));
-
-   const ranges = new Map<string, vscode.Range[]>();
-   commentStyles.forEach(s => ranges.set(s.symbol, []));
-   markdownPatterns.forEach(p => ranges.set(p.key, []));
-
-   let inBlockComment = false;
-   let inDoxygenBlock = false;
-   let activeBlockEnd: string | null = null;
-
-   for (let lineNum = 0; lineNum < document.lineCount; lineNum++) {
-      const line = document.lineAt(lineNum);
-      const text = line.text;
-
-      let commentText: string | null = null;
-      let commentStart = -1;
-
-      /* ----- LINE COMMENTS ----- */
-      if (!commentText && syntax.line) {
-         for (const token of syntax.line) {
-            const idx = text.indexOf(token);
-            if (idx !== -1) {
-               commentStart = idx + token.length;
-               commentText = text.slice(commentStart);
-               break;
-            }
-         }
-      }
-
-      /* ----- BLOCK COMMENTS ----- */
-      if (syntax.block) {
-         if (!inBlockComment) {
-            for (const blockSyntax of syntax.block) {
-               if (text.includes(blockSyntax.start)) {
-                  const blockStartIdx = text.indexOf(blockSyntax.start);
-                  const afterStart = text.slice(blockStartIdx + blockSyntax.start.length);
-                  if (afterStart.startsWith('*') || afterStart.startsWith('!')) {
-                     inDoxygenBlock = true;
-                  }
-                  inBlockComment = true;
-                  activeBlockEnd = blockSyntax.end;
-                  commentStart = blockStartIdx + blockSyntax.start.length;
-                  break;
-               }
-            }
-         }
-
-         if (inBlockComment && activeBlockEnd) {
-            if (inDoxygenBlock) {
-               if (text.includes(activeBlockEnd)) {
-                  inBlockComment = false;
-                  inDoxygenBlock = false;
-                  activeBlockEnd = null;
-                  commentStart = -1;
-               }
-               continue;
-            }
-
-            if (commentStart === -1) {
-               commentStart = 0;
-            }
-
-            commentText = text.slice(commentStart);
-
-            if (text.includes(activeBlockEnd)) {
-               inBlockComment = false;
-               activeBlockEnd = null;
-               commentStart = -1;
-            }
-         }
-      }
-
-      if (!commentText) {
-         continue;
-      }
-
-      /* Ignore pure block comment end */
-      if (syntax.block && syntax.block.some(b => text.trim() === b.end)) {
-         continue;
-      }
-
-      /* ----- STYLED SYMBOL RANGES ----- */
-      for (const style of commentStyles) {
-         if (style.symbol === 'TODO:') {
-            const idx = commentText.toUpperCase().indexOf('TODO:');
-            if (idx !== -1 && commentStart >= 0) {
-               ranges.get(style.symbol)?.push(
-                  new vscode.Range(
-                     new vscode.Position(lineNum, commentStart + idx),
-                     new vscode.Position(lineNum, commentStart + idx + 5)
-                  )
-               );
-            }
-         } else if (commentText.trimStart().startsWith(style.symbol)) {
-            const startPos = commentStart >= 0 ? commentStart : 0;
-
-            if (eState.markdownHighlightsEnabled) {
-               // Collect all md match spans on this line
-               const mdSpans: { start: number; end: number }[] = [];
-               for (const pattern of markdownPatterns) {
-                  pattern.regex.lastIndex = 0;
-                  let m: RegExpExecArray | null;
-                  while ((m = pattern.regex.exec(commentText)) !== null) {
-                     mdSpans.push({
-                        start: startPos + m.index,
-                        end: startPos + m.index + m[0].length
-                     });
-                  }
-               }
-               mdSpans.sort((a, b) => a.start - b.start);
-
-               // Fill gaps between md spans with the symbol color
-               let cursor = startPos;
-               for (const span of mdSpans) {
-                  if (cursor < span.start) {
-                     ranges.get(style.symbol)?.push(new vscode.Range(
-                        new vscode.Position(lineNum, cursor),
-                        new vscode.Position(lineNum, span.start)
-                     ));
-                  }
-                  cursor = span.end;
-               }
-               if (cursor < text.length) {
-                  ranges.get(style.symbol)?.push(new vscode.Range(
-                     new vscode.Position(lineNum, cursor),
-                     new vscode.Position(lineNum, text.length)
-                  ));
-               }
-            } else {
-               // md highlights off — just color the whole line
-               ranges.get(style.symbol)?.push(new vscode.Range(
-                  new vscode.Position(lineNum, startPos),
-                  new vscode.Position(lineNum, text.length)
-               ));
-            }
-         }
-      }
-
-      /* ----- MARKDOWN-LIKE INLINE RANGES ----- */
-      if (eState.markdownHighlightsEnabled && hasStyledSymbol(commentText)) {
-         const baseOffset = commentStart >= 0 ? commentStart : 0;
-
-         for (const pattern of markdownPatterns) {
-            pattern.regex.lastIndex = 0;
-            let match: RegExpExecArray | null;
-
-            while ((match = pattern.regex.exec(commentText)) !== null) {
-               let start: number;
-               let end: number;
-
-               if (pattern.key === 'md_bold') {
-                  start = baseOffset + match.index + 2;
-                  end = baseOffset + match.index + match[0].length - 2;
-               } else if (pattern.key === 'md_italic') {
-                  start = baseOffset + match.index + 1;
-                  end = baseOffset + match.index + match[0].length - 1;
-               } else {
-                  // md_code: color the whole `stuff` including backticks
-                  start = baseOffset + match.index;
-                  end = baseOffset + match.index + match[0].length;
-               }
-
-               ranges.get(pattern.key)?.push(
-                  new vscode.Range(
-                     new vscode.Position(lineNum, start),
-                     new vscode.Position(lineNum, end)
-                  )
-               );
-            }
-         }
-      }
-   }
-
-   ranges.forEach((r, key) => {
-      const deco = eState.decorationTypes.get(key);
-
-      if (deco && r.length) {
-         editor.setDecorations(deco, r);
-      }
-   });
-}
-
-function clearDecorations(eState: ExtensionState) {
-   const editor = vscode.window.activeTextEditor;
-
-   if (!editor) {
-      return;
-   }
-   eState.decorationTypes.forEach(val => editor.setDecorations(val, []));
+   scheduleUpdate();
 }
 
 export function deactivate() { }
-
